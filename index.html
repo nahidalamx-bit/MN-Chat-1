@@ -292,6 +292,7 @@ textarea{font:inherit;color:var(--text)}
 <div class="cb"><button class="round ok" id="acc" aria-label="Answer"></button><button class="round no" id="end" aria-label="End call"></button></div></div>
 </div>
 
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -308,6 +309,9 @@ const firebaseConfig={
 };
 /* call ভালোভাবে লাগার জন্য TURN সার্ভারের লিংক এখানে বসান (metered.ca থেকে পাওয়া Credentials API লিংক)। ফাঁকা রাখলে শুধু STUN চলবে। */
 const TURN_API='';
+/* ---- OneSignal push (the REST API key is NOT here; it lives only in your server/Worker) ---- */
+const OS_APP='0b097bf6-f46d-43b7-b7ee-7fb4b817bf5f';
+const PUSH_API='';   /* paste your Cloudflare Worker URL here, e.g. https://mn-push.yourname.workers.dev */
 
 const $=id=>document.getElementById(id);
 const h=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
@@ -342,6 +346,13 @@ document.querySelectorAll('.nv').forEach(b=>b.insertAdjacentHTML('afterbegin',sv
 $('end').firstChild.style.transform='rotate(135deg)';document.querySelectorAll('.wl').forEach(i=>i.src=document.querySelector('#splash img').src);
 
 /* ---------- Firebase ---------- */
+window.OneSignalDeferred=window.OneSignalDeferred||[];
+const OS_BASE=location.pathname.replace(/[^/]*$/,'');
+OneSignalDeferred.push(async function(OneSignal){
+  await OneSignal.init({appId:OS_APP,serviceWorkerPath:OS_BASE.slice(1)+'push/onesignal/OneSignalSDKWorker.js',serviceWorkerParam:{scope:OS_BASE+'push/onesignal/'},notifyButton:{enable:false}});
+  window.OS=OneSignal;
+  OneSignal.Notifications.addEventListener('foregroundWillDisplay',e=>e.preventDefault());
+});
 firebase.initializeApp(firebaseConfig);
 const auth=firebase.auth(),fs=firebase.firestore();
 try{fs.settings({experimentalAutoDetectLongPolling:true,merge:true})}catch(e){}
@@ -380,6 +391,9 @@ function avEl(name,photo,size,on){const w=h('div','avw'),a=h('div','av');a.style
 const gtc=(t,e)=>gt(t+' ('+((e&&(e.code||e.message))||'error')+')');
 const rwSet=new Set();
 function rulesWarn(n,e){if(e&&e.code==='permission-denied'){rwSet.add(n);const b=$('rw');b.textContent='⚠️ Firebase rules are not published for: '+[...rwSet].join(', ')+'. Tap here for the check.';b.style.display='block';b.onclick=()=>openSet()}}
+function osLogin(){OneSignalDeferred.push(async OS2=>{try{await OS2.login(me);savePush();OS2.User.PushSubscription.addEventListener('change',savePush)}catch(e){}})}
+function savePush(){try{const id=window.OS&&OS.User.PushSubscription.id;if(id&&id!==U(me).osid)fs.doc('users/'+me).update({osid:id}).catch(()=>{})}catch(e){}}
+async function pushNotify(pid){if(!PUSH_API||!auth.currentUser)return;try{const tk=await auth.currentUser.getIdToken();fetch(PUSH_API,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tk},body:JSON.stringify({pid})}).catch(()=>{})}catch(e){}}
 function gt(t){const e=$('gt');e.textContent=t;e.style.display='block';clearTimeout(gt.t);gt.t=setTimeout(()=>e.style.display='none',3200)}
 function tm(ts){const d=new Date(ts),n=new Date();if(d.toDateString()===n.toDateString())return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).toLowerCase();return (n-d)/864e5<7?d.toLocaleDateString('en-US',{weekday:'short'}):d.toLocaleDateString('en-US',{day:'numeric',month:'short'})}
 function lastTxt(id){const p=presence[id];if(!p||!p.t)return '';const m=Math.floor((Date.now()-p.t)/6e4);return m<1?'Active just now':m<60?'Active '+m+' min ago':m<1440?'Active '+Math.floor(m/60)+' h ago':''}
@@ -401,7 +415,7 @@ else{
 auth.getRedirectResult().catch(()=>{$('lerr').textContent='Sign-in failed. Try again.'});
 auth.onAuthStateChanged(async u=>{
   subs.forEach(f=>{try{f()}catch(e){}});subs=[];
-  if(!u){me=null;myName='';return show('login')}
+  if(!u){me=null;myName='';OneSignalDeferred.push(OS2=>{try{OS2.logout()}catch(e){}});return show('login')}
   me=u.uid;mu=u;
   try{const d=await fs.doc('users/'+me).get();
     if(d.exists&&d.data().uname){myName=d.data().name;start()}else{if(d.exists)$('nm').value=d.data().name;show('setup')}}
@@ -427,7 +441,7 @@ $('nm').onkeydown=e=>{if(e.key==='Enter')$('un').focus()};$('un').onkeydown=e=>{
 $('setx').onclick=()=>$('set').classList.remove('on');
 
 /* ---------- শুরু ---------- */
-function start(){show('main');tab('home');nbUI();presenceInit();reelsStart();storyStart();homeStart();subs.push(fs.doc('hid/'+me).onSnapshot(d=>{hidSet=new Set(d.exists?(d.data().ids||[]):[]);renderMsgs()},e=>rulesWarn('delete-for-me',e)));subs.push(fs.doc('usernames/nahidalamx').onSnapshot(d=>{ownerUid=d.exists?d.data().uid:null;refresh()},()=>{}));
+function start(){osLogin();show('main');tab('home');nbUI();presenceInit();reelsStart();storyStart();homeStart();subs.push(fs.doc('hid/'+me).onSnapshot(d=>{hidSet=new Set(d.exists?(d.data().ids||[]):[]);renderMsgs()},e=>rulesWarn('delete-for-me',e)));subs.push(fs.doc('usernames/nahidalamx').onSnapshot(d=>{ownerUid=d.exists?d.data().uid:null;refresh()},()=>{}));
   subs.push(fs.collection('users').onSnapshot(s=>{users={};s.docs.forEach(d=>users[d.id]=d.data());if(U(me).name)myName=U(me).name;ensureUname();refresh();openWanted()}));
   subs.push(fs.collection('inbox').where('members','array-contains',me).onSnapshot(s=>{
     s.docChanges().forEach(ch=>{if(ch.type==='removed')return;const i=ch.doc.data(),id=ch.doc.id;
@@ -545,8 +559,10 @@ $('pf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)ret
 async function shareLink(){const m=U(me),l=location.origin+location.pathname+(m.uname?'?u='+m.uname:'?id='+me);
   try{if(!navigator.share)throw 0;await navigator.share({title:'MN Chat',text:myName+' is on MN Chat — tap the link',url:l})}
   catch(e){if(e&&e.name==='AbortError')return;try{await navigator.clipboard.writeText(l);gt('Link copied')}catch(x){prompt('Copy link:',l)}}}
-try{const q=new URLSearchParams(location.search),w=q.get('u')||q.get('id');if(w)sessionStorage.setItem('mnWant',w)}catch(e){}
-function openWanted(){let w=null;try{w=sessionStorage.getItem('mnWant')}catch(e){}if(!w||!myName||!users[me])return;
+try{const q=new URLSearchParams(location.search),w=q.get('u')||q.get('id');if(w)sessionStorage.setItem('mnWant',w);if(q.get('c'))sessionStorage.setItem('mnChat','c:'+q.get('c'));if(q.get('g'))sessionStorage.setItem('mnChat','g:'+q.get('g'))}catch(e){}
+function openChatLink(){let cw=null;try{cw=sessionStorage.getItem('mnChat')}catch(e){}if(!cw||!myName||!users[me])return;const t=cw[0],id=cw.slice(2);
+  if(t==='g'?groups[id]:users[id]){try{sessionStorage.removeItem('mnChat')}catch(e){}openChat(id,t==='g')}}
+function openWanted(){openChatLink();let w=null;try{w=sessionStorage.getItem('mnWant')}catch(e){}if(!w||!myName||!users[me])return;
   const id=users[w]?w:Object.keys(users).find(k=>users[k].uname===w);try{sessionStorage.removeItem('mnWant')}catch(e){}
   if(id&&id!==me)openProfile(id,'main');else if(!id)gt('Profile not found')}
 
@@ -658,7 +674,7 @@ $('unb').onclick=()=>upd('blocked',cur,false);
 function postRaw(pid,mem,to,m,last,kind,g){const t=Date.now(),b=fs.batch(),d={pair:pid,members:mem,from:me,fn:myName,ts:t,...m};if(to)d.to=to;
   const ib={members:mem,last,lastFrom:me,lastName:myName,ts:t,k:kind||''};if(g){ib.g=true;ib.gid=g.id;ib.gname=g.name}
   b.set(fs.collection('msgs').doc(),d);b.set(fs.doc('inbox/'+pid),ib,{merge:true});setRead(pid,t);
-  b.commit().catch(()=>gt('Could not send. You may be blocked, or the file is too large.'))}
+  b.commit().then(()=>{if(kind!=='call')pushNotify(pid)}).catch(()=>gt('Could not send. You may be blocked, or the file is too large.'))}
 function post(m,last){if(!cur)return;typing(false);if(replyTo){m.reply={id:replyTo.id,from:replyTo.from,t:replyTo.t};replyTo=null;rpUI()}if(curG){const g=groups[cur];if(!g)return;postRaw(cur,g.members,null,m,last,'',g)}else postRaw(pairId(me,cur),[me,cur],cur,m,last)}
 function typing(on){if(!tyRef||tyOn===on||!cur)return;tyOn=on;try{const r=rdb.ref('typing/'+pidOf()+'/'+me);if(on){r.set(true);r.onDisconnect().remove()}else r.remove()}catch(e){}}
 $('tx').oninput=()=>{if($('tx').value.trim()&&!editing){typing(true);clearTimeout(tyT);tyT=setTimeout(()=>typing(false),3000)}else typing(false)};
@@ -694,11 +710,13 @@ const sndOn=()=>{try{return localStorage.getItem('mnSnd')!=='0'}catch(e){return 
 const ping=()=>{if(sndOn()){beep(880,.18);setTimeout(()=>beep(1175,.22),160)}vib([150,80,150])},tick=()=>{if(sndOn())beep(700,.08,.1)};
 function startRing(){stopRing();const r=()=>{beep(660,.3,.3);setTimeout(()=>beep(880,.3,.3),350);vib([400,200,400])};r();rg=setInterval(r,1800)}
 function stopRing(){if(rg){clearInterval(rg);rg=null}}
-function notify(t,b){if(!('Notification'in window)||Notification.permission!=='granted')return;const o={body:b,icon:'icon-192.png',badge:'icon-192.png',tag:'mn',renotify:true,vibrate:[200,100,200]};
+function notify(t,b){if(!('Notification'in window)||Notification.permission!=='granted')return;if(PUSH_API&&window.OS&&OS.User.PushSubscription.optedIn)return;const o={body:b,icon:'icon-192.png',badge:'icon-192.png',tag:'mn',renotify:true,vibrate:[200,100,200]};
   if(navigator.serviceWorker&&navigator.serviceWorker.ready)navigator.serviceWorker.ready.then(r=>r.showNotification(t,o)).catch(()=>{try{new Notification(t,o)}catch(e){}});else try{new Notification(t,o)}catch(e){}}
 function nbUI(){$('nb').style.display=('Notification'in window&&Notification.permission==='default')?'block':'none'}
 function ntfUI(){const b=$('ntf');if(!('Notification'in window)){b.textContent='Notifications are not supported in this browser';b.disabled=true;return}b.textContent=Notification.permission==='granted'?'🔔 Enabled':'🔔 Enable'}
-async function askNtf(){if(!('Notification'in window))return;if(Notification.permission==='denied')return gt('Allow notifications in your browser site settings');await Notification.requestPermission();nbUI();ntfUI();beep(880,.15)}
+async function askNtf(){if(!('Notification'in window))return;if(Notification.permission==='denied')return gt('Allow notifications in your browser site settings');
+  try{if(window.OS){await OS.Notifications.requestPermission();try{await OS.User.PushSubscription.optIn()}catch(e){}}else await Notification.requestPermission()}catch(e){}
+  nbUI();ntfUI();savePush();beep(880,.15)}
 $('nb').onclick=askNtf;$('ntf').onclick=askNtf;
 
 /* ---------- call (WebRTC) ---------- */
